@@ -1,0 +1,177 @@
+# Write your MySQL query statement below
+SELECT 
+    customer_id
+FROM (
+    SELECT 
+        customer_id,
+        transaction_date,
+        CASE WHEN transaction_type='purchase' THEN 1 ELSE 0 END AS transaction_type
+    FROM customer_transactions
+) t 
+GROUP BY customer_id
+HAVING DATEDIFF(MAX(transaction_date),MIN(transaction_date))>=30 AND (SUM(transaction_type)/COUNT(transaction_type))>0.8
+       AND COUNT(*)>=3
+
+# Write your MySQL query statement below
+WITH target_inventory AS (
+    SELECT 
+        store_id,
+        COUNT(DISTINCT product_name) AS cnts
+    FROM inventory
+    GROUP BY store_id
+),
+most_exp AS (
+    SELECT 
+        store_id,
+        product_name,
+        quantity AS most_exp_q,
+        ROW_NUMBER() OVER (PARTITION BY store_id ORDER BY price DESC,quantity DESC) AS most_rn 
+    FROM inventory
+),
+cheapest_exp AS (
+    SELECT 
+        store_id,
+        product_name,
+        quantity AS cheapest_exp_q,
+        ROW_NUMBER() OVER (PARTITION BY store_id ORDER BY price ASC,quantity DESC) AS cheapest_rn 
+    FROM inventory
+),
+most_cheapest_exp AS (
+    SELECT 
+        m.store_id,
+        m.product_name AS most_exp_product,
+        c.product_name AS cheapest_product,
+        most_exp_q,
+        cheapest_exp_q
+    FROM (
+        SELECT *
+        FROM most_exp
+        WHERE most_rn=1
+    ) m 
+    JOIN (
+        SELECT *
+        FROM cheapest_exp
+        WHERE cheapest_rn=1
+    ) c 
+        ON m.store_id=c.store_id
+    WHERE m.most_exp_q<c.cheapest_exp_q
+)
+SELECT 
+    s.store_id,
+    store_name,
+    location,
+    most_exp_product,
+    cheapest_product,
+    ROUND((cheapest_exp_q/most_exp_q),2) AS imbalance_ratio
+FROM (
+    SELECT 
+        most_cheapest_exp.store_id,
+        most_cheapest_exp.most_exp_product,
+        most_cheapest_exp.cheapest_product,
+        most_exp_q,
+        cheapest_exp_q
+    FROM most_cheapest_exp 
+    JOIN target_inventory
+        ON most_cheapest_exp.store_id=target_inventory.store_id
+    WHERE cnts>=3
+) cte 
+JOIN stores s 
+    ON cte.store_id=s.store_id
+ORDER BY imbalance_ratio DESC,store_name ASC
+
+# Write your MySQL query statement below
+WITH meet_weekly AS (
+    SELECT 
+        employee_id,
+        YEARWEEK(meeting_date,3) AS meeting_weekly_date,
+        duration_hours
+    FROM meetings
+),
+total_weekly_hours AS (
+    SELECT 
+        employee_id,
+        meeting_weekly_date,
+        SUM(duration_hours) AS total_week_meet_hours
+    FROM meet_weekly
+    GROUP BY employee_id,meeting_weekly_date
+),
+heavy_week AS (
+    SELECT 
+        employee_id,
+        COUNT(meeting_weekly_date) AS meeting_heavy_weeks
+    FROM total_weekly_hours
+    WHERE total_week_meet_hours>20
+    GROUP BY employee_id
+)
+SELECT 
+    e.employee_id,
+    e.employee_name,
+    e.department,
+    h.meeting_heavy_weeks
+FROM employees e 
+JOIN heavy_week h 
+    ON e.employee_id=h.employee_id
+WHERE h.meeting_heavy_weeks>=2
+ORDER BY h.meeting_heavy_weeks DESC,e.employee_name ASC
+
+# Write your MySQL query statement below
+WITH first_half AS (
+    SELECT 
+        driver_id,
+        AVG(distance_km/fuel_consumed) AS first_half_avg
+    FROM trips
+    WHERE MONTH(trip_date)<=6
+    GROUP BY driver_id
+),
+second_half AS (
+    SELECT 
+        driver_id,
+        AVG(distance_km/fuel_consumed) AS second_half_avg
+    FROM trips
+    WHERE MONTH(trip_date)>6
+    GROUP BY driver_id
+)
+SELECT 
+    f.driver_id,
+    driver_name,
+    ROUND(first_half_avg,2) AS first_half_avg,
+    ROUND(second_half_avg,2) AS second_half_avg,
+    ROUND((second_half_avg-first_half_avg),2) AS efficiency_improvement
+FROM first_half f 
+JOIN second_half s 
+    ON f.driver_id=s.driver_id
+JOIN drivers d 
+    ON f.driver_id=d.driver_id
+WHERE second_half_avg-first_half_avg>0
+ORDER BY efficiency_improvement DESC,driver_name ASC
+
+# Write your MySQL query statement below
+WITH first_positive AS (
+    SELECT 
+        patient_id,
+        MIN(test_date) AS first_p_date
+    FROM covid_tests
+    WHERE result='Positive'
+    GROUP BY patient_id
+),
+first_negative AS (
+    SELECT 
+        c.patient_id,
+        MIN(test_date) AS first_n_date
+    FROM covid_tests c 
+    JOIN first_positive p 
+        ON c.patient_id=p.patient_id
+    WHERE c.result='Negative' AND c.test_date>p.first_p_date
+    GROUP BY c.patient_id
+)
+SELECT 
+    patients.patient_id,
+    patient_name,
+    age,
+    DATEDIFF(first_n_date,first_p_date) AS recovery_time
+FROM first_positive p 
+JOIN first_negative n 
+    ON p.patient_id=n.patient_id
+JOIN patients
+    ON p.patient_id=patients.patient_id
+ORDER BY recovery_time,patient_name
